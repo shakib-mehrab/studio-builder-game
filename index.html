@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="description" content="Studio Builder: design and furnish 3D creative studios. Shop, place, arrange and share." />
+    <meta name="theme-color" content="#121316" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23121316'/><path d='M16 6 26 11.5v9L16 26 6 20.5v-9Z' fill='none' stroke='%234c8dff' stroke-width='2.4' stroke-linejoin='round'/><path d='M6 11.5 16 17l10-5.5M16 17v9' fill='none' stroke='%234c8dff' stroke-width='2.4' stroke-linejoin='round'/></svg>" />
+    <title>Studio Builder</title>
+  </head>
+  <body>
+    <div id="app">
+      <header id="menubar">
+        <div class="brand"><span class="mark"></span><span class="wordmark">Studio Builder</span></div>
+        <nav class="menu">
+          <button data-menu="studios">Studios</button>
+          <button data-menu="gallery">Gallery</button>
+          <button data-menu="collab">Collaborate</button>
+          <button data-menu="share">Share</button>
+          <button data-menu="help">Help</button>
+        </nav>
+        <div class="doc-title" id="docTitle"></div>
+        <div class="stats">
+          <button class="stat" id="statVibe" title="Studio rating"><span class="k">Rating</span><span class="v mono">0</span><span class="meter"><i></i></span></button>
+          <button class="stat" id="statLevel" title="Level and progress"><span class="k">Level</span><span class="v mono">1</span><span class="meter"><i></i></span></button>
+          <button class="stat credits" id="statCredits" title="Credits: click to see how to earn more"><span class="k">Credits</span><span class="v mono">0</span></button>
+        </div>
+        <button class="hbtn" id="btnGift" title="Daily reward"></button>
+        <button class="hbtn" id="btnSettings" title="Settings"></button>
+        <button class="primary-btn" id="btnWork" title="Start a work session to earn credits"></button>
+      </header>
+
+      <aside id="tools"></aside>
+      <aside id="library"></aside>
+
+      <main id="stage">
+        <div id="viewport"></div>
+        <div class="vp-label" id="vpLabel">Perspective</div>
+        <div class="vp-views" id="vpViews"></div>
+        <div id="visitBar"></div>
+        <div id="liveDock"></div>
+        <div id="toasts"></div>
+      </main>
+
+      <aside id="inspector"></aside>
+
+      <footer id="statusbar">
+        <span id="stHint"></span>
+        <span class="sp"></span>
+        <span id="stInfo" class="mono"></span>
+        <span id="stLive"></span>
+        <span id="stSave">Saved</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
