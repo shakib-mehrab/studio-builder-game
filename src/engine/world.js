@@ -2,14 +2,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { N8AOPass } from 'n8ao';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { BY_ID, buildItem, windowGlass } from '../data/catalog.js';
 import { floorMaps, wallMaps, skyTexture } from './textures.js';
 
-const HI_DPR = () => Math.min(Math.max(devicePixelRatio, 1.5), 2);
+const HI_DPR = () => Math.min(devicePixelRatio || 1, 1.5);
 
 const SNAP = 0.05;
 const snap = (v) => Math.round(v / SNAP) * SNAP;
@@ -21,6 +20,9 @@ export class World {
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }));
     r.setPixelRatio(HI_DPR());
     r.shadowMap.enabled = true;
+    // shadows only change when the scene does, not when the camera moves
+    r.shadowMap.autoUpdate = false;
+    r.shadowMap.needsUpdate = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = THREE.NeutralToneMapping;
     r.toneMappingExposure = 0.95;
@@ -46,7 +48,7 @@ export class World {
     this.scene.add(this.hemi);
     const sun = (this.sun = new THREE.DirectionalLight(0xfff1dc, 2.2));
     sun.castShadow = true;
-    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0003;
     sun.shadow.normalBias = 0.015;
     sun.shadow.radius = 6;
@@ -77,15 +79,13 @@ export class World {
     this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
     // ambient occlusion: soft contact shadows in corners, under and between objects
     this.ao = new N8AOPass(this.scene, this.camera, 1, 1);
-    Object.assign(this.ao.configuration, { aoRadius: 0.6, distanceFalloff: 0.6, intensity: 2.6, aoSamples: 16, denoiseSamples: 8, denoiseRadius: 10, gammaCorrection: false, halfRes: false });
-    this.ao.setQualityMode?.('High');
-    this.ao.configuration.gammaCorrection = false;
+    // half-resolution AO with depth-aware upscaling: nearly the same look at a quarter of the cost
+    this.ao.setQualityMode?.('Medium');
+    Object.assign(this.ao.configuration, { aoRadius: 0.6, distanceFalloff: 0.6, intensity: 2.6, denoiseRadius: 10, gammaCorrection: false, halfRes: true });
     this.composer.addPass(this.ao);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.45, 1.35);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
-    this.smaa = new SMAAPass();
-    this.composer.addPass(this.smaa);
 
     this.items = new Map(); // uid -> { rec, def, obj, box }
     this.walls = [];
@@ -104,10 +104,24 @@ export class World {
     this.resize();
     new ResizeObserver(() => this.resize()).observe(container);
     this.setNight(false);
+    // render on demand: only when the camera, the scene or an animation changed
+    this._dirty = true;
+    this._dprScale = 1;
+    this._frameTimes = [];
+    this.controls.addEventListener('start', () => (this._orbiting = true));
+    this.controls.addEventListener('end', () => (this._orbiting = false));
+    for (const ev of ['pointerdown', 'pointerup', 'keyup']) addEventListener(ev, () => this.invalidate(), true);
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
+  /** Asks for a new frame; shadows are redrawn too unless only the view changed. */
+  invalidate(shadows = true) {
+    this._dirty = true;
+    if (shadows) this.renderer.shadowMap.needsUpdate = true;
+  }
+
   resize() {
+    this.invalidate(false);
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
@@ -118,6 +132,7 @@ export class World {
   setQuality(q) {
     this.quality = q;
     this.renderer.shadowMap.enabled = q !== 'low';
+    this._dprScale = 1;
     this.renderer.setPixelRatio(q === 'low' ? 1 : HI_DPR());
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.resize();
@@ -126,6 +141,7 @@ export class World {
 
   // ---------- Room ----------
   setRoom(room) {
+    this.invalidate();
     this.room = { ...room };
     const g = this.roomGroup;
     g.children.forEach((m) => m.geometry?.dispose());
@@ -206,8 +222,10 @@ export class World {
       this.camera.position.copy(pos);
       this.controls.target.copy(target);
       this.camAnim = null;
+      this.invalidate(false);
       return;
     }
+    this.invalidate(false);
     this.camAnim = { p0: this.camera.position.clone(), t0: this.controls.target.clone(), p1: pos, t1: target, k: 0 };
   }
 
@@ -225,6 +243,7 @@ export class World {
         for (const e of this.items.values()) if (e.rec.wall === wl.key) e.obj.visible = !out;
       }
     }
+    if (changed) this.invalidate();
     return changed;
   }
 
@@ -233,6 +252,7 @@ export class World {
   }
 
   setNight(night) {
+    this.invalidate();
     this.night = night;
     this.scene.background = new THREE.Color(night ? 0x16181c : 0xd4d5d8);
     this.grid.material.opacity = night ? 0.12 : 0.5;
@@ -245,7 +265,8 @@ export class World {
     this.sun.color.set(night ? 0x8899ff : 0xfff1dc);
     this.scene.environmentIntensity = night ? 0.06 : 0.55;
     if (this.slab) this.slab.material.color.set(night ? 0x55575c : 0xe6e4e0);
-    this.bloom.strength = night ? 0.55 : 0.3;
+    this.bloom.strength = 0.55;
+    this.bloom.enabled = night;
     this.refreshLights();
   }
 
@@ -272,6 +293,7 @@ export class World {
     this.itemGroup.add(obj);
     const e = { rec, def, obj, box: new THREE.Box3() };
     this.items.set(rec.uid, e);
+    this._countAnimated();
     if (rec.wall && this.wallHidden(rec.wall)) obj.visible = false;
     this.updateBox(e);
     this.refreshLights();
@@ -292,6 +314,8 @@ export class World {
     if (!e) return;
     this.itemGroup.remove(e.obj);
     this.items.delete(uid);
+    this._countAnimated();
+    this.invalidate();
     this.refreshLights();
   }
 
@@ -317,7 +341,12 @@ export class World {
     this.refreshLights();
   }
 
+  _countAnimated() {
+    this._animated = [...this.items.values()].some((e) => e.def.tick);
+  }
+
   updateBox(e) {
+    this.invalidate();
     e.obj.updateMatrixWorld(true);
     e.box.setFromObject(e.obj);
   }
@@ -400,6 +429,7 @@ export class World {
 
   // Position `obj` for item `def` under the pointer. Returns placement or null.
   placeAt(obj, def, ndc, rot, exclude = new Set()) {
+    this.invalidate();
     const { w, d, h } = this.room;
     if (def.mount === 'wall') {
       this.raycaster.setFromCamera(ndc, this.camera);
@@ -477,10 +507,15 @@ export class World {
   }
 
   showSelection(box, ok = true) {
-    if (!box) { this.selHelper.visible = false; return; }
-    this.selHelper.box.copy(box).expandByScalar(0.03);
-    this.selHelper.material.color.set(ok ? 0x4c8dff : 0xf85149);
-    this.selHelper.visible = true;
+    const h = this.selHelper;
+    if (!box) { if (h.visible) { h.visible = false; this.invalidate(false); } return; }
+    const col = ok ? 0x4c8dff : 0xf85149;
+    const nb = box.clone().expandByScalar(0.03);
+    if (h.visible && h.box.equals(nb) && h.material.color.getHex() === col) return;
+    h.box.copy(nb);
+    h.material.color.set(col);
+    h.visible = true;
+    this.invalidate(false);
   }
 
   project(v) {
@@ -514,11 +549,12 @@ export class World {
       this.cursors.set(id, c);
     }
     c.target = new THREE.Vector3(pos.x, pos.y || 0, pos.z);
+    this.invalidate(false);
   }
 
   removeCursor(id) {
     const c = this.cursors.get(id);
-    if (c) { this.scene.remove(c.g); this.cursors.delete(id); }
+    if (c) { this.scene.remove(c.g); this.cursors.delete(id); this.invalidate(false); }
   }
 
   // ---------- Loop ----------
@@ -577,6 +613,7 @@ export class World {
     this.ground.material = this._groundBackup;
     this.grid.visible = true;
     this.controls.removeEventListener('change', this._ptChange);
+    this.invalidate();
   }
 
   /** Resolves with a PNG of the next finished frame (works while path tracing). */
@@ -612,19 +649,51 @@ export class World {
       this.controls.target.lerpVectors(a.t0, a.t1, k);
       if (a.k >= 1) this.camAnim = null;
     }
-    this.controls.update();
+    const moved = this.controls.update() || !!this.camAnim;
     this.updateWalls();
-    for (const e of this.items.values()) if (e.def.tick) e.def.tick(e.obj, this.time, dt, this);
-    for (const c of this.cursors.values()) {
-      if (c.target) c.g.position.lerp(c.target, Math.min(1, dt * 10));
-      c.cone.position.y = 0.3 + Math.sin(this.time * 4) * 0.04;
-    }
     this.onFrame?.(dt);
+    const now = performance.now();
+    // clocks, fans and fish only need ~30 frames a second, and nothing at all when there are none
+    const animate = (this._animated || this.cursors.size) && now - (this._lastAnim || 0) > 33;
+    if (!this._dirty && !moved && !animate) { this._lastDraw = 0; return; }
+    if (animate) {
+      const adt = Math.min((now - (this._lastAnim || now)) / 1000, 0.1);
+      this._lastAnim = now;
+      for (const e of this.items.values()) if (e.def.tick) e.def.tick(e.obj, this.time, adt, this);
+      for (const c of this.cursors.values()) {
+        if (c.target) c.g.position.lerp(c.target, Math.min(1, adt * 10));
+        c.cone.position.y = 0.3 + Math.sin(this.time * 4) * 0.04;
+      }
+    }
+    this._dirty = false;
     if (this.quality === 'low') this.renderer.render(this.scene, this.camera);
     else this.composer.render();
+    this.adaptResolution(now);
+  }
+
+  /** While frames are drawn back to back (orbiting, dragging), lower the resolution if the device can't keep up, and raise it again when it can. */
+  adaptResolution(now) {
+    if (this.quality === 'low') return;
+    const prev = this._lastDraw;
+    this._lastDraw = now;
+    if (!prev || now - prev > 100) return;
+    const ft = this._frameTimes;
+    ft.push(now - prev);
+    if (ft.length < 40) return;
+    const avg = ft.reduce((a, b) => a + b, 0) / ft.length;
+    ft.length = 0;
+    let s = this._dprScale;
+    if (avg > 26 && s > 0.55) s = Math.max(0.55, s - 0.15);
+    else if (avg < 18 && s < 1) s = Math.min(1, s + 0.1);
+    if (s === this._dprScale) return;
+    this._dprScale = s;
+    this.renderer.setPixelRatio(HI_DPR() * s);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.resize();
   }
 
   screenshot() {
+    this.renderer.shadowMap.needsUpdate = true;
     const was = this.selHelper.visible;
     this.selHelper.visible = false;
     if (this.quality === 'low') this.renderer.render(this.scene, this.camera);
