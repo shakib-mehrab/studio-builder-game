@@ -1,6 +1,8 @@
-# 🏠 Studio Builder
+# Studio Builder
 
 A cozy 3D browser game: design the studio of your dreams for any creative job, shop for furniture and gear, drag it into your room, and share it with friends.
+
+**Play it:** https://studio-builder-game.vercel.app
 
 ## Play
 
